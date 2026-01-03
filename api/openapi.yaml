@@ -1,0 +1,857 @@
+openapi: 3.0.3
+info:
+  title: Dispute Platform API
+  version: "1.0.0"
+  description: |
+    Платформа формализованных диспутов с беспристрастным ИИ судьёй.
+    Строгая очередность реплик, отсутствие голосования и обязательная
+    публикация решений в базе знаний унаследованы из принципов «РосДиспут».
+servers:
+  - url: https://api.disputes.example.com
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+
+    CaseCreate:
+      type: object
+      required:
+        [title, category, language_primary, visibility, parties,
+         dispute_question, standard_of_proof, rounds_config, consents]
+      properties:
+        title:
+          type: string
+        category:
+          type: array
+          minItems: 1
+          items:
+            type: string
+        language_primary:
+          type: string
+        languages_additional:
+          type: array
+          items:
+            type: string
+          default: []
+        visibility:
+          type: string
+          enum: [public, private]
+        parties:
+          type: array
+          minItems: 2
+          items:
+            type: object
+            required: [id, role]
+            properties:
+              id:
+                type: string
+                description: "Метка стороны (A/B/...)"
+              role:
+                type: string
+                enum: [claimant, respondent, third_party, expert, observer]
+        dispute_question:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            type: string
+        thesis_init_A:
+          type: array
+          items:
+            type: string
+        thesis_init_B:
+          type: array
+          items:
+            type: string
+        standard_of_proof:
+          type: string
+          enum:
+            [default, preponderance, clear_convincing,
+             beyond_reasonable_doubt, science, it_engineering]
+        rounds_config:
+          type: object
+          required: [rounds, time_per_round_min, token_budget]
+          properties:
+            rounds:
+              type: integer
+              minimum: 1
+            time_per_round_min:
+              type: integer
+              minimum: 5
+            token_budget:
+              type: integer
+              minimum: 1000
+        translation_policy:
+          type: string
+          enum: [auto, auto_with_glossary, manual]
+          default: auto_with_glossary
+        consents:
+          type: object
+          required: [terms, privacy]
+          properties:
+            terms:
+              type: boolean
+            privacy:
+              type: boolean
+
+    Case:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        category:
+          type: array
+          items:
+            type: string
+        visibility:
+          type: string
+          enum: [public, private]
+        status:
+          type: string
+        standard:
+          type: string
+        jurisdiction:
+          type: string
+        rounds_cfg:
+          type: object
+        language_primary:
+          type: string
+        languages_additional:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+
+    EvidenceCreate:
+      type: object
+      required: [type, file_ref, file_hash]
+      properties:
+        claim_id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [document, data, media, code, signature, other]
+        source:
+          type: string
+        file_ref:
+          type: string
+        file_hash:
+          type: string
+        signature_ref:
+          type: string
+
+    Evidence:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        case_id:
+          type: string
+          format: uuid
+        claim_id:
+          type: string
+          format: uuid
+          nullable: true
+        type:
+          type: string
+        source:
+          type: string
+        file_ref:
+          type: string
+        file_hash:
+          type: string
+        q_score:
+          type: number
+          minimum: 0
+          maximum: 1
+        quality:
+          type: string
+          enum: [A, B, C, D, E]
+        labels:
+          type: object
+        created_at:
+          type: string
+          format: date-time
+
+    EvidenceGradeRequest:
+      type: object
+      required: [evidence_id]
+      properties:
+        evidence_id:
+          type: string
+          format: uuid
+        claim_id:
+          type: string
+          format: uuid
+      description: "ИИ модератор оценивает материал и присваивает метки качества"
+
+    EvidenceShelf:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Evidence'
+
+    Round:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        ordinal:
+          type: integer
+        state:
+          type: string
+          enum: [PLANNED, ACTIVE, CLOSED]
+
+    StatementCreate:
+      type: object
+      required: [round_id, side, text]
+      properties:
+        round_id:
+          type: string
+          format: uuid
+        side:
+          type: string
+          enum: [claimant, respondent]
+        claim_id:
+          type: string
+          format: uuid
+        text:
+          type: string
+
+    DeterminabilityResult:
+      type: object
+      properties:
+        coverage_K:
+          type: number
+        median_Q:
+          type: number
+        conflict_ratio:
+          type: number
+        status:
+          type: string
+          enum: [determinable, underdetermined]
+        missing:
+          type: array
+          items:
+            type: string
+
+    Decision:
+      type: object
+      properties:
+        outcome:
+          type: string
+          enum: [favor_A, favor_B, partial, undetermined]
+        confidence:
+          type: number
+        standard_applied:
+          type: string
+        rationale_ref:
+          type: string
+        argument_map_ref:
+          type: string
+        counterfactuals:
+          type: array
+          items:
+            type: object
+            properties:
+              missing:
+                type: string
+              effect:
+                type: string
+              delta_confidence:
+                type: number
+
+    KBPublishRequest:
+      type: object
+      required: [case_id, slug, visibility]
+      properties:
+        case_id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        visibility:
+          type: string
+          enum: [public, private]
+
+    KYCRequest:
+      type: object
+      required: [provider, payload]
+      properties:
+        provider:
+          type: string
+        payload:
+          type: object
+
+    KYEProfile:
+      type: object
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        score:
+          type: integer
+        grade:
+          type: string
+
+    TranslationReq:
+      type: object
+      required: [case_id, object_kind, object_id, lang_to]
+      properties:
+        case_id:
+          type: string
+          format: uuid
+        object_kind:
+          type: string
+          enum: [statement, document, decision]
+        object_id:
+          type: string
+          format: uuid
+        lang_to:
+          type: string
+
+paths:
+  /api/v1/cases:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Создать дело (универсальный минимум)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CaseCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Case'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      security:
+        - bearerAuth: []
+      summary: Список дел (фильтры)
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+        - in: query
+          name: category
+          schema:
+            type: string
+        - in: query
+          name: visibility
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Case'
+
+  /api/v1/cases/{id}:
+    get:
+      security:
+        - bearerAuth: []
+      summary: Карточка дела
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Case'
+    patch:
+      security:
+        - bearerAuth: []
+      summary: Изменить параметры дела
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+
+  /api/v1/cases/{id}/reopen:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Запрос на переоткрытие
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                justification:
+                  type: string
+                new_evidence:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/EvidenceCreate'
+      responses:
+        '202':
+          description: Accepted
+
+  /api/v1/cases/{id}/evidence:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Загрузить материал
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvidenceCreate'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Evidence'
+    get:
+      security:
+        - bearerAuth: []
+      summary: Список материалов дела
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvidenceShelf'
+
+  /api/v1/evidence/{eid}/verify-signature:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Проверка ЭЦП/КЭП
+      parameters:
+        - in: path
+          name: eid
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid:
+                    type: boolean
+                  details:
+                    type: object
+
+  /api/v1/cases/{id}/rounds:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Создать следующий раунд
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Round'
+    get:
+      security:
+        - bearerAuth: []
+      summary: Список раундов
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Round'
+
+  /api/v1/cases/{id}/rounds/{rid}/statement:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Реплика стороны (строгая очередность)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: rid
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StatementCreate'
+      responses:
+        '201':
+          description: Created
+        '409':
+          description: Нарушение очередности или лимитов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/cases/{id}/moderation/grade:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Оценка материала (ИИ модератор)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvidenceGradeRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Evidence'
+
+  /api/v1/cases/{id}/shelf:
+    get:
+      security:
+        - bearerAuth: []
+      summary: Полка доказательств
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvidenceShelf'
+
+  /api/v1/cases/{id}/judge/determinability:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Тест определимости
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeterminabilityResult'
+
+  /api/v1/cases/{id}/judge/decision:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Сформировать мотивированное решение
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Decision'
+
+  /api/v1/kb/publish:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Публикация карточки дела
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KBPublishRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:
+                    type: string
+
+  /api/v1/kb/{slug}:
+    get:
+      summary: Получить опубликованную карточку
+      parameters:
+        - in: path
+          name: slug
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+
+  /api/v1/translate:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Перевод объекта
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TranslationReq'
+      responses:
+        '200':
+          description: OK
+
+  /api/v1/kyc/verify:
+    post:
+      security:
+        - bearerAuth: []
+      summary: KYC запрос (стаб)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KYCRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [pending, verified, failed]
+                  ext_id:
+                    type: string
+
+  /api/v1/kyc/status:
+    get:
+      security:
+        - bearerAuth: []
+      summary: Статус KYC провайдера
+      parameters:
+        - in: query
+          name: ext_id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [pending, verified, failed]
+
+  /api/v1/kye/verify:
+    post:
+      security:
+        - bearerAuth: []
+      summary: KYE запрос (стаб)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KYCRequest'
+      responses:
+        '200':
+          description: OK
+
+  /api/v1/kye/profile/{user_id}:
+    get:
+      security:
+        - bearerAuth: []
+      summary: Профиль компетенций (KYE Score)
+      parameters:
+        - in: path
+          name: user_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KYEProfile'
+
+  /api/v1/sign/verify:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Проверка подписи файла
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [file_ref]
+              properties:
+                file_ref:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid:
+                    type: boolean
+                  issuer:
+                    type: string
+                  subject:
+                    type: string
+                  algo:
+                    type: string
